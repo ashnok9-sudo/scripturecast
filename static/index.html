@@ -1,0 +1,445 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ScriptureCast - Operator Dashboard</title>
+  <style>
+    :root {
+      --bg: #f3f1eb;
+      --panel: #ffffff;
+      --border: #dcd7cb;
+      --text: #1c1b18;
+      --muted: #6c685f;
+      --accent: #2563eb;
+      --danger: #dc2626;
+      --live: #16a34a;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); height: 100vh; display: flex; flex-direction: column; }
+
+    .topbar {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+      padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--border);
+    }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 18px; }
+    .pill {
+      font-size: 12px; font-weight: 600; padding: 4px 10px; border-radius: 999px;
+      background: #eef2ff; color: #1d4ed8; border: 1px solid #c7d2fe;
+    }
+    .ai-bar {
+      display: flex; align-items: center; gap: 8px; background: #f8f7f3;
+      padding: 6px 10px; border-radius: 999px; border: 1px solid var(--border);
+    }
+    .btn {
+      border: 1px solid var(--border); background: #fff; color: var(--text);
+      padding: 7px 12px; border-radius: 8px; font-weight: 600; cursor: pointer; font-size: 13px;
+    }
+    .btn:hover { background: #f3f4f6; }
+    .btn-primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+    .btn-primary:hover { background: #1d4ed8; }
+    .btn-live { background: var(--live); color: #fff; border-color: var(--live); }
+    .btn-danger { background: var(--danger); color: #fff; border-color: var(--danger); }
+    .btn-danger:hover { background: #b91c1c; }
+
+    select, input[type="text"] {
+      padding: 7px 10px; border: 1px solid var(--border); border-radius: 8px;
+      background: #fff; color: var(--text); font-size: 13px;
+    }
+
+    .controls {
+      display: grid; grid-template-columns: 150px 150px 1fr auto; gap: 10px;
+      padding: 10px 16px; background: #faf9f5; border-bottom: 1px solid var(--border);
+      align-items: end;
+    }
+    .field label { display: block; font-size: 11px; font-weight: 700; color: var(--muted); margin-bottom: 4px; text-transform: uppercase; }
+    .search-wrap { position: relative; }
+    .search-results {
+      position: absolute; top: 100%; left: 0; right: 0; z-index: 30;
+      background: #fff; border: 1px solid var(--border); border-radius: 8px;
+      max-height: 280px; overflow-y: auto; box-shadow: 0 10px 25px rgba(0,0,0,0.12); display: none;
+    }
+    .search-item { padding: 8px 12px; cursor: pointer; border-bottom: 1px solid #f1efe9; font-size: 13px; }
+    .search-item:hover { background: #eff6ff; }
+
+    .alerts-row {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 12px;
+      padding: 10px 16px; background: #faf9f5; border-bottom: 1px solid var(--border);
+    }
+    .alert-box { display: flex; gap: 6px; align-items: end; }
+    .alert-box .field { flex: 1; }
+
+    .main-grid {
+      flex: 1; min-height: 0; display: grid; grid-template-columns: 1.1fr 1fr; gap: 14px; padding: 14px 16px;
+    }
+    .card {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+      display: flex; flex-direction: column; min-height: 0; overflow: hidden;
+    }
+    .card-header {
+      padding: 10px 14px; border-bottom: 1px solid var(--border);
+      display: flex; justify-content: space-between; align-items: center; font-weight: 700; font-size: 13px;
+    }
+    .verse-list { flex: 1; overflow-y: auto; padding: 10px; display: flex; flex-direction: column; gap: 6px; }
+    .verse-row {
+      display: flex; gap: 10px; padding: 9px 12px; border-radius: 8px;
+      border: 1px solid var(--border); cursor: pointer; font-size: 14px; line-height: 1.4;
+    }
+    .verse-row:hover { background: #f8fafc; }
+    .verse-row.active { background: #ecfdf5; border-color: #10b981; }
+    .vnum {
+      min-width: 26px; height: 26px; border-radius: 6px; background: #f3f1eb;
+      display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 12px;
+    }
+    .verse-row.active .vnum { background: #10b981; color: #fff; }
+
+    .live-body {
+      flex: 1; padding: 18px; display: flex; flex-direction: column; justify-content: space-between; gap: 14px;
+    }
+    .on-air { font-size: 12px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; }
+    .on-air.live { color: var(--danger); }
+    .live-preview-box {
+      flex: 1; display: flex; flex-direction: column; justify-content: center; align-items: center;
+      text-align: center; background: #111827; color: #fff; border-radius: 12px; padding: 22px;
+    }
+    .live-ref { font-size: 18px; font-weight: 700; color: #93c5fd; margin-bottom: 10px; }
+    .live-text { font-size: 22px; line-height: 1.4; font-weight: 500; }
+    .live-sec { margin-top: 12px; font-size: 15px; color: #d1d5db; border-top: 1px solid #374151; padding-top: 10px; }
+    .transcript-bar {
+      font-size: 12px; color: var(--muted); background: #f8f7f3; padding: 8px 10px;
+      border-radius: 8px; border: 1px solid var(--border);
+    }
+    .urls-bar {
+      display: flex; gap: 8px; flex-wrap: wrap; align-items: center; font-size: 12px; color: var(--muted);
+    }
+    .urls-bar a { color: var(--accent); text-decoration: none; font-weight: 600; }
+    .urls-bar a:hover { text-decoration: underline; }
+    @media (max-width: 900px) {
+      .controls, .alerts-row, .main-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div class="topbar">
+    <div class="brand">
+      <span>ScriptureCast</span>
+      <span class="pill" id="mdnsUrl">scripturecast.local:8000</span>
+    </div>
+
+    <div class="ai-bar">
+      <select id="modelSelect" title="Whisper CPU Model">
+        <option value="tiny.en">Whisper tiny.en (Fastest CPU)</option>
+        <option value="base.en">Whisper base.en (More Accurate)</option>
+      </select>
+      <select id="audioDeviceSelect" title="Pastor Mic Input"></select>
+      <button class="btn btn-primary" id="aiToggleBtn" onclick="toggleAI()">ACTIVATE AI</button>
+      <span id="aiStatusText" style="font-size:12px;color:#6c685f;">Stopped</span>
+    </div>
+
+    <div class="urls-bar">
+      <a href="/tv" target="_blank">Main TV (/tv)</a> ·
+      <a href="/obs" target="_blank">OBS Overlay (/obs)</a> ·
+      <a href="/stage" target="_blank">Stage (/stage)</a>
+      <button class="btn btn-danger" onclick="sendAction('blackout')">BLACKOUT</button>
+    </div>
+  </div>
+
+  <div class="controls">
+    <div class="field">
+      <label>Primary Bible</label>
+      <select id="primaryTrans" onchange="updateTranslations()"></select>
+    </div>
+    <div class="field">
+      <label>Secondary Bible</label>
+      <select id="secondaryTrans" onchange="updateTranslations()"></select>
+    </div>
+    <div class="field search-wrap">
+      <label>Rapid Search (Press / ) — Reference or Phrase</label>
+      <input type="text" id="rapidSearch" placeholder="e.g. John 3:16 or for god so loved" style="width:100%" />
+      <div class="search-results" id="searchResults"></div>
+    </div>
+    <div class="field" style="display:flex;gap:8px;align-items:center;">
+      <label style="margin:0;display:flex;align-items:center;gap:5px;cursor:pointer;">
+        <input type="checkbox" id="freeshowSync" onchange="toggleFreeShow()" /> Sync FreeShow (:5506)
+      </label>
+    </div>
+  </div>
+
+  <div class="alerts-row">
+    <div class="alert-box">
+      <div class="field">
+        <label>Public Announcement (Main TV)</label>
+        <input type="text" id="pubAnnInput" placeholder="e.g. Please silence your phones..." style="width:100%" />
+      </div>
+      <button class="btn" onclick="sendAnnouncement()">SEND</button>
+      <button class="btn" onclick="clearAnnouncement()">CLEAR</button>
+    </div>
+    <div class="alert-box">
+      <div class="field">
+        <label>Stage Alert (Pastor / Team Only)</label>
+        <input type="text" id="stageAlertInput" placeholder="e.g. Wrap up in 5 mins" style="width:100%" />
+      </div>
+      <button class="btn" onclick="sendStageAlert()">SEND</button>
+      <button class="btn" onclick="clearStageAlert()">CLEAR</button>
+    </div>
+  </div>
+
+  <div class="main-grid">
+    <div class="card">
+      <div class="card-header">
+        <div style="display:flex;gap:8px;align-items:center;">
+          <button class="btn" id="tabChapter" onclick="setLeftTab('chapter')">CHAPTER</button>
+          <button class="btn" id="tabHistory" onclick="setLeftTab('history')">HISTORY</button>
+          <span id="chapterTitle" style="color:var(--muted);font-weight:600;"></span>
+        </div>
+        <div style="display:flex;gap:6px;">
+          <button class="btn" onclick="sendAction('prev_verse')">← Prev</button>
+          <button class="btn" onclick="sendAction('next_verse')">Next →</button>
+        </div>
+      </div>
+      <div class="verse-list" id="verseList"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-header">
+        <span>LIVE MONITOR</span>
+        <span class="on-air" id="onAirBadge">IDLE</span>
+      </div>
+      <div class="live-body">
+        <div class="live-preview-box" id="liveBox">
+          <div class="live-ref" id="liveRef">No verse on screen</div>
+          <div class="live-text" id="liveText">Speak a verse or use Rapid Search (/)</div>
+          <div class="live-sec" id="liveSec" style="display:none;"></div>
+        </div>
+        <div class="transcript-bar" id="transcriptBar">AI Heard: —</div>
+        <button class="btn btn-danger" style="width:100%;padding:12px;font-size:14px;" onclick="sendAction('blackout', {value: true})">
+          KILL ALL OUTPUT (Backspace)
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let appState = null;
+    let leftTab = "chapter";
+
+    async function loadAudioDevices() {
+      const res = await fetch("/api/audio-devices");
+      const data = await res.json();
+      const sel = document.getElementById("audioDeviceSelect");
+      sel.innerHTML = `<option value="">Default Mic</option>`;
+      for (const d of data.devices || []) {
+        const opt = document.createElement("option");
+        opt.value = d.id;
+        opt.textContent = `[${d.id}] ${d.name}`;
+        sel.appendChild(opt);
+      }
+    }
+
+    async function sendAction(action, extra = {}) {
+      await fetch("/api/action", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action, ...extra }),
+      });
+    }
+
+    function toggleAI() {
+      const device_id = document.getElementById("audioDeviceSelect").value;
+      const model_size = document.getElementById("modelSelect").value;
+      sendAction("toggle_ai", { device_id, model_size });
+    }
+
+    function updateTranslations() {
+      sendAction("set_translations", {
+        primary: document.getElementById("primaryTrans").value,
+        secondary: document.getElementById("secondaryTrans").value,
+      });
+    }
+
+    function toggleFreeShow() {
+      sendAction("set_freeshow_sync", { enabled: document.getElementById("freeshowSync").checked });
+    }
+
+    function sendAnnouncement() {
+      sendAction("set_announcement", { text: document.getElementById("pubAnnInput").value });
+    }
+    function clearAnnouncement() {
+      document.getElementById("pubAnnInput").value = "";
+      sendAction("set_announcement", { text: "" });
+    }
+    function sendStageAlert() {
+      sendAction("set_stage_alert", { text: document.getElementById("stageAlertInput").value });
+    }
+    function clearStageAlert() {
+      document.getElementById("stageAlertInput").value = "";
+      sendAction("set_stage_alert", { text: "" });
+    }
+
+    function setLeftTab(tab) {
+      leftTab = tab;
+      renderLeftList();
+    }
+
+    function renderLeftList() {
+      if (!appState) return;
+      const list = document.getElementById("verseList");
+      list.innerHTML = "";
+
+      if (leftTab === "chapter") {
+        document.getElementById("chapterTitle").textContent =
+          `${appState.preview_book} ${appState.preview_chapter} (${appState.primary_translation})`;
+        const live = appState.raw_live_verse;
+        for (const v of appState.chapter_verses || []) {
+          const row = document.createElement("div");
+          const isActive = live && !appState.blackout &&
+            live.book === appState.preview_book &&
+            live.chapter === appState.preview_chapter &&
+            v.verse >= live.verse_start && v.verse <= live.verse_end;
+          row.className = "verse-row" + (isActive ? " active" : "");
+          row.innerHTML = `<div class="vnum">${v.verse}</div><div>${v.text}</div>`;
+          row.onclick = () => sendAction("start_verse", {
+            book: appState.preview_book, chapter: appState.preview_chapter, v1: v.verse, v2: v.verse
+          });
+          list.appendChild(row);
+        }
+      } else {
+        document.getElementById("chapterTitle").textContent = "Recent History";
+        for (const h of appState.history || []) {
+          const row = document.createElement("div");
+          row.className = "verse-row";
+          row.innerHTML = `<div class="vnum">↺</div><div><strong>${h.reference}</strong> — ${h.text}</div>`;
+          row.onclick = () => sendAction("start_verse", {
+            book: h.book, chapter: h.chapter, v1: h.verse_start, v2: h.verse_end
+          });
+          list.appendChild(row);
+        }
+      }
+    }
+
+    function renderState(s) {
+      appState = s;
+      document.getElementById("mdnsUrl").textContent = `${s.urls.mdns} (${s.urls.ip})`;
+
+      // Translations dropdowns
+      const pSel = document.getElementById("primaryTrans");
+      const sSel = document.getElementById("secondaryTrans");
+      if (pSel.options.length === 0 && s.translations.length) {
+        for (const t of s.translations) {
+          pSel.add(new Option(t, t));
+        }
+        sSel.add(new Option("NONE", "NONE"));
+        for (const t of s.translations) {
+          sSel.add(new Option(t, t));
+        }
+      }
+      pSel.value = s.primary_translation;
+      sSel.value = s.secondary_translation;
+
+      // AI bar
+      const aiBtn = document.getElementById("aiToggleBtn");
+      aiBtn.textContent = s.ai_running ? "STOP AI" : "ACTIVATE AI";
+      aiBtn.className = "btn " + (s.ai_running ? "btn-live" : "btn-primary");
+      document.getElementById("aiStatusText").textContent = s.ai_status;
+      document.getElementById("transcriptBar").textContent =
+        "AI Heard: " + (s.last_transcript || "—");
+
+      // Live monitor
+      const badge = document.getElementById("onAirBadge");
+      const refEl = document.getElementById("liveRef");
+      const txtEl = document.getElementById("liveText");
+      const secEl = document.getElementById("liveSec");
+
+      if (s.live_verse) {
+        badge.textContent = "● ON AIR";
+        badge.className = "on-air live";
+        refEl.textContent = `${s.live_verse.reference} (${s.live_verse.translation})`;
+        txtEl.textContent = s.live_verse.text;
+        if (s.live_verse.secondary_text) {
+          secEl.style.display = "block";
+          secEl.textContent = `[${s.live_verse.secondary_translation}] ${s.live_verse.secondary_text}`;
+        } else {
+          secEl.style.display = "none";
+        }
+      } else {
+        badge.textContent = s.blackout ? "BLACKOUT" : "IDLE";
+        badge.className = "on-air";
+        refEl.textContent = s.blackout ? "Screen Blacked Out" : "No verse on screen";
+        txtEl.textContent = "Speak a verse or use Rapid Search (/)";
+        secEl.style.display = "none";
+      }
+
+      renderLeftList();
+    }
+
+    // Rapid search
+    const searchInput = document.getElementById("rapidSearch");
+    const resultsBox = document.getElementById("searchResults");
+    let searchTimer = null;
+
+    searchInput.addEventListener("input", () => {
+      clearTimeout(searchTimer);
+      const q = searchInput.value.trim();
+      if (!q) { resultsBox.style.display = "none"; return; }
+      searchTimer = setTimeout(async () => {
+        const res = await fetch(`/api/search?q=${encodeURIComponent(q)}`);
+        const data = await res.json();
+        resultsBox.innerHTML = "";
+        for (const m of data.matches || []) {
+          const item = document.createElement("div");
+          item.className = "search-item";
+          item.innerHTML = `<strong>${m.reference}</strong> — ${m.text}`;
+          item.onclick = () => {
+            sendAction("start_verse", {
+              book: m.book, chapter: m.chapter, v1: m.verse_start || m.verse, v2: m.verse_end || m.verse
+            });
+            resultsBox.style.display = "none";
+            searchInput.value = "";
+          };
+          resultsBox.appendChild(item);
+        }
+        resultsBox.style.display = (data.matches || []).length ? "block" : "none";
+      }, 180);
+    });
+
+    searchInput.addEventListener("keydown", async (e) => {
+      if (e.key === "Enter") {
+        const q = searchInput.value.trim();
+        if (!q) return;
+        const res = await fetch(`/api/search?q=${encodeURIComponent(q)}`);
+        const data = await res.json();
+        if (data.matches && data.matches.length > 0) {
+          const m = data.matches[0];
+          sendAction("start_verse", {
+            book: m.book, chapter: m.chapter, v1: m.verse_start || m.verse, v2: m.verse_end || m.verse
+          });
+          resultsBox.style.display = "none";
+          searchInput.value = "";
+        }
+      }
+    });
+
+    // Keyboard shortcuts
+    document.addEventListener("keydown", (e) => {
+      if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;
+      if (e.key === "/") { e.preventDefault(); searchInput.focus(); }
+      else if (e.key === "ArrowRight") sendAction("next_verse");
+      else if (e.key === "ArrowLeft") sendAction("prev_verse");
+      else if (e.key === "Backspace") { e.preventDefault(); sendAction("blackout", { value: true }); }
+    });
+
+    function connectWS() {
+      const proto = location.protocol === "https:" ? "wss" : "ws";
+      const ws = new WebSocket(`${proto}://${location.host}/ws`);
+      ws.onmessage = (ev) => {
+        const msg = JSON.parse(ev.data);
+        if (msg.type === "state") renderState(msg.data);
+      };
+      ws.onclose = () => setTimeout(connectWS, 1500);
+    }
+
+    loadAudioDevices();
+    connectWS();
+  </script>
+</body>
+</html>
