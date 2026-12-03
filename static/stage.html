@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>ScriptureCast - Stage Display</title>
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+    body {
+      margin: 0; height: 100vh; background: #000000; color: #ffffff;
+      display: flex; flex-direction: column; justify-content: space-between; padding: 32px 48px;
+    }
+    .top { display: flex; justify-content: space-between; align-items: center; color: #9ca3af; font-size: 24px; font-weight: 700; }
+    .alert {
+      background: #dc2626; color: #fff; padding: 16px 24px; border-radius: 12px;
+      font-size: 32px; font-weight: 800; text-align: center; display: none;
+    }
+    .current { flex: 1; display: flex; flex-direction: column; justify-content: center; }
+    .ref { font-size: 34px; font-weight: 800; color: #34d399; margin-bottom: 14px; }
+    .text { font-size: 46px; line-height: 1.3; font-weight: 600; }
+    .next {
+      border-top: 2px solid #262626; padding-top: 18px;
+      font-size: 24px; color: #9ca3af;
+    }
+    .next strong { color: #60a5fa; }
+  </style>
+</head>
+<body>
+  <div class="top">
+    <span>STAGE MONITOR</span>
+    <span id="clock"></span>
+  </div>
+
+  <div class="alert" id="stageAlert"></div>
+
+  <div class="current">
+    <div class="ref" id="ref">Waiting for scripture...</div>
+    <div class="text" id="text"></div>
+  </div>
+
+  <div class="next" id="nextBox">Next: —</div>
+
+  <script>
+    setInterval(() => {
+      document.getElementById("clock").textContent = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    }, 1000);
+
+    function render(s) {
+      const alertEl = document.getElementById("stageAlert");
+      if (s.stage_alert) {
+        alertEl.style.display = "block";
+        alertEl.textContent = "STAGE ALERT: " + s.stage_alert;
+      } else {
+        alertEl.style.display = "none";
+      }
+
+      if (s.live_verse) {
+        document.getElementById("ref").textContent = `${s.live_verse.reference} (${s.live_verse.translation})`;
+        document.getElementById("text").textContent = s.live_verse.text;
+      } else {
+        document.getElementById("ref").textContent = s.blackout ? "SCREEN BLACKED OUT" : "No verse on screen";
+        document.getElementById("text").textContent = "";
+      }
+
+      const nextBox = document.getElementById("nextBox");
+      if (s.next_verse_preview) {
+        nextBox.innerHTML = `<strong>NEXT (${s.next_verse_preview.reference}):</strong> ${s.next_verse_preview.text}`;
+      } else {
+        nextBox.textContent = "Next: End of chapter";
+      }
+    }
+
+    function connect() {
+      const proto = location.protocol === "https:" ? "wss" : "ws";
+      const ws = new WebSocket(`${proto}://${location.host}/ws`);
+      ws.onmessage = (e) => {
+        const msg = JSON.parse(e.data);
+        if (msg.type === "state") render(msg.data);
+      };
+      ws.onclose = () => setTimeout(connect, 1500);
+    }
+    connect();
+  </script>
+</body>
+</html>
