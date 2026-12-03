@@ -78,6 +78,80 @@ def list_audio_devices() -> List[Dict]:
     return result
 
 
+def _get_stream_params(device_id: Optional[int]) -> Tuple[int, int]:
+    """Return (native_sample_rate, channels) supported by the selected Windows/Linux audio device."""
+    try:
+        info = sd.query_devices(device_id, "input")
+        sr = int(info.get("default_samplerate") or 48000)
+        max_ch = int(info.get("max_input_channels") or 1)
+        ch = 2 if max_ch >= 2 else 1
+        return sr, ch
+    except Exception:
+        return 48000, 1
+
+
+def _resample_to_16k(audio: np.ndarray, src_sr: int) -> np.ndarray:
+    if src_sr == 16000 or len(audio) == 0:
+        return audio.astype(np.float32)
+    target_len = int(round(len(audio) * 16000 / src_sr))
+    x_old = np.linspace(0.0, 1.0, num=len(audio), endpoint=False)
+    x_new = np.linspace(0.0, 1.0, num=target_len, endpoint=False)
+    return np.interp(x_new, x_old, audio).astype(np.float32)
+
+
+def _rms_to_percent(chunk: np.ndarray) -> int:
+    rms = float(np.sqrt(np.mean(chunk ** 2))) if len(chunk) else 0.0
+    return min(100, int(rms * 500))
+
+
+class AudioLevelMonitor:
+    """Lightweight VU meter stream that runs when AI is idle so the user can verify sound input."""
+
+    def __init__(self, on_level: Callable[[int], None]) -> None:
+        self.on_level = on_level
+        self._stop_event = threading.Event()
+        self._thread: Optional[threading.Thread] = None
+
+    def start(self, device_id: Optional[int] = None) -> None:
+        self.stop()
+        self._stop_event.clear()
+        self._thread = threading.Thread(
+            target=self._run, args=(device_id,), daemon=True
+        )
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop_event.set()
+        if self._thread and self._thread.is_alive():
+            self._thread.join(timeout=1.0)
+        self._thread = None
+
+    def _run(self, device_id: Optional[int]) -> None:
+        sr, ch = _get_stream_params(device_id)
+        last_emit = 0.0
+
+        def callback(indata, frames, time_info, status):
+            nonlocal last_emit
+            now = time.time()
+            if now - last_emit >= 0.15:
+                last_emit = now
+                mono = indata.mean(axis=1) if indata.ndim > 1 else indata[:, 0]
+                self.on_level(_rms_to_percent(mono))
+
+        try:
+            with sd.InputStream(
+                device=device_id,
+                samplerate=sr,
+                channels=ch,
+                dtype="float32",
+                callback=callback,
+            ):
+                while not self._stop_event.is_set():
+                    time.sleep(0.1)
+        except Exception:
+            self.on_level(0)
+
+
 class SpeechVerseListener:
     """Runs faster-whisper in a background thread and emits detected verses."""
 
@@ -86,10 +160,12 @@ class SpeechVerseListener:
         on_reference: Callable[[str, int, int, int, str], None],
         on_transcript: Callable[[str], None],
         on_status: Callable[[bool, str], None],
+        on_level: Optional[Callable[[int], None]] = None,
     ) -> None:
         self.on_reference = on_reference
         self.on_transcript = on_transcript
         self.on_status = on_status
+        self.on_level = on_level
 
         self._stop_event = threading.Event()
         self._thread: Optional[threading.Thread] = None
@@ -135,27 +211,35 @@ class SpeechVerseListener:
                 )
                 self._loaded_model_size = self._model_size
 
-            sample_rate = 16000
+            native_sr, channels = _get_stream_params(device_id)
             chunk_seconds = 3.5
-            chunk_samples = int(sample_rate * chunk_seconds)
-            silence_threshold = 0.012
+            chunk_samples = int(native_sr * chunk_seconds)
+            overlap_samples = int(native_sr * 1.0)
+            silence_threshold = 0.008
             cooldown_seconds = 10.0
 
             audio_q: queue.Queue = queue.Queue()
+            last_lvl_emit = 0.0
 
             def callback(indata, frames, time_info, status):
+                nonlocal last_lvl_emit
                 if not self._stop_event.is_set():
-                    audio_q.put(indata[:, 0].copy())
+                    mono = indata.mean(axis=1) if indata.ndim > 1 else indata[:, 0]
+                    audio_q.put(mono.copy())
+                    now = time.time()
+                    if self.on_level and (now - last_lvl_emit >= 0.15):
+                        last_lvl_emit = now
+                        self.on_level(_rms_to_percent(mono))
 
             buffer = np.zeros(0, dtype=np.float32)
             last_ref: Optional[Tuple[str, int, int, int]] = None
             last_time = 0.0
 
-            self.on_status(True, "Listening live...")
+            self.on_status(True, f"Listening live ({native_sr}Hz)...")
             with sd.InputStream(
                 device=device_id,
-                samplerate=sample_rate,
-                channels=1,
+                samplerate=native_sr,
+                channels=channels,
                 dtype="float32",
                 callback=callback,
             ):
@@ -169,14 +253,15 @@ class SpeechVerseListener:
                     if len(buffer) < chunk_samples:
                         continue
 
-                    chunk = buffer[:chunk_samples]
-                    buffer = buffer[chunk_samples - sample_rate :]
+                    chunk_native = buffer[:chunk_samples]
+                    buffer = buffer[chunk_samples - overlap_samples :]
 
-                    if float(np.sqrt(np.mean(chunk ** 2))) < silence_threshold:
+                    if float(np.sqrt(np.mean(chunk_native ** 2))) < silence_threshold:
                         continue
 
+                    chunk_16k = _resample_to_16k(chunk_native, native_sr)
                     segments, _ = self._model.transcribe(
-                        chunk, language="en", beam_size=1, vad_filter=True
+                        chunk_16k, language="en", beam_size=1, vad_filter=True
                     )
                     text = " ".join(seg.text for seg in segments).strip()
                     if not text:
