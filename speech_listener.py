@@ -101,14 +101,56 @@ def _resample_to_16k(audio: np.ndarray, src_sr: int) -> np.ndarray:
 
 def _rms_to_percent(chunk: np.ndarray) -> int:
     rms = float(np.sqrt(np.mean(chunk ** 2))) if len(chunk) else 0.0
-    return min(100, int(rms * 500))
+    if rms <= 0.0001:
+        return 0
+    return min(100, int((rms ** 0.45) * 180))
+
+
+def _open_best_input_stream(
+    device_id: Optional[int], callback: Callable
+) -> Tuple[sd.InputStream, int, int]:
+    """Try native device settings first, then common Windows sample-rate/channel fallbacks."""
+    native_sr, native_ch = _get_stream_params(device_id)
+    attempts = [
+        (native_sr, native_ch),
+        (native_sr, 1),
+        (48000, 2),
+        (48000, 1),
+        (44100, 2),
+        (44100, 1),
+        (16000, 1),
+    ]
+    seen = set()
+    last_err = None
+    for sr, ch in attempts:
+        if (sr, ch) in seen:
+            continue
+        seen.add((sr, ch))
+        try:
+            stream = sd.InputStream(
+                device=device_id,
+                samplerate=sr,
+                channels=ch,
+                dtype="float32",
+                callback=callback,
+            )
+            stream.start()
+            return stream, sr, ch
+        except Exception as exc:
+            last_err = exc
+    raise RuntimeError(f"Cannot open audio device {device_id}: {last_err}")
 
 
 class AudioLevelMonitor:
     """Lightweight VU meter stream that runs when AI is idle so the user can verify sound input."""
 
-    def __init__(self, on_level: Callable[[int], None]) -> None:
+    def __init__(
+        self,
+        on_level: Callable[[int], None],
+        on_error: Optional[Callable[[str], None]] = None,
+    ) -> None:
         self.on_level = on_level
+        self.on_error = on_error
         self._stop_event = threading.Event()
         self._thread: Optional[threading.Thread] = None
 
@@ -127,7 +169,6 @@ class AudioLevelMonitor:
         self._thread = None
 
     def _run(self, device_id: Optional[int]) -> None:
-        sr, ch = _get_stream_params(device_id)
         last_emit = 0.0
 
         def callback(indata, frames, time_info, status):
@@ -138,18 +179,22 @@ class AudioLevelMonitor:
                 mono = indata.mean(axis=1) if indata.ndim > 1 else indata[:, 0]
                 self.on_level(_rms_to_percent(mono))
 
+        stream = None
         try:
-            with sd.InputStream(
-                device=device_id,
-                samplerate=sr,
-                channels=ch,
-                dtype="float32",
-                callback=callback,
-            ):
-                while not self._stop_event.is_set():
-                    time.sleep(0.1)
-        except Exception:
+            stream, _sr, _ch = _open_best_input_stream(device_id, callback)
+            while not self._stop_event.is_set():
+                time.sleep(0.1)
+        except Exception as exc:
             self.on_level(0)
+            if self.on_error:
+                self.on_error(f"Audio device error: {exc}")
+        finally:
+            if stream is not None:
+                try:
+                    stream.stop()
+                    stream.close()
+                except Exception:
+                    pass
 
 
 class SpeechVerseListener:
@@ -211,13 +256,6 @@ class SpeechVerseListener:
                 )
                 self._loaded_model_size = self._model_size
 
-            native_sr, channels = _get_stream_params(device_id)
-            chunk_seconds = 3.5
-            chunk_samples = int(native_sr * chunk_seconds)
-            overlap_samples = int(native_sr * 1.0)
-            silence_threshold = 0.008
-            cooldown_seconds = 10.0
-
             audio_q: queue.Queue = queue.Queue()
             last_lvl_emit = 0.0
 
@@ -235,14 +273,15 @@ class SpeechVerseListener:
             last_ref: Optional[Tuple[str, int, int, int]] = None
             last_time = 0.0
 
+            stream, native_sr, _ch = _open_best_input_stream(device_id, callback)
+            chunk_seconds = 3.5
+            chunk_samples = int(native_sr * chunk_seconds)
+            overlap_samples = int(native_sr * 1.0)
+            silence_threshold = 0.005
+            cooldown_seconds = 10.0
+
             self.on_status(True, f"Listening live ({native_sr}Hz)...")
-            with sd.InputStream(
-                device=device_id,
-                samplerate=native_sr,
-                channels=channels,
-                dtype="float32",
-                callback=callback,
-            ):
+            try:
                 while not self._stop_event.is_set():
                     try:
                         data = audio_q.get(timeout=0.4)
@@ -279,6 +318,12 @@ class SpeechVerseListener:
                         last_time = now
                         book, chap, v1, v2 = parsed
                         self.on_reference(book, chap, v1, v2, text)
+            finally:
+                try:
+                    stream.stop()
+                    stream.close()
+                except Exception:
+                    pass
         except Exception as exc:
             self.on_status(False, f"AI error: {exc}")
         finally:
