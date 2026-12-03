@@ -5,6 +5,9 @@ from __future__ import annotations
 import asyncio
 import json
 import socket
+import sys
+import threading
+import webbrowser
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set
@@ -18,7 +21,8 @@ from fastapi.staticfiles import StaticFiles
 import bible_db
 from speech_listener import SpeechVerseListener, list_audio_devices
 
-STATIC_DIR = Path(__file__).parent / "static"
+BUNDLE_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).parent))
+STATIC_DIR = BUNDLE_DIR / "static"
 PORT = 8000
 MDNS_NAME = "scripturecast.local"
 
@@ -387,4 +391,5 @@ if __name__ == "__main__":
     print(f"\nScriptureCast starting...")
     print(f"  Zero-IP URL : http://{MDNS_NAME}:{PORT}")
     print(f"  Local IP URL: http://{get_local_ip()}:{PORT}\n")
+    threading.Timer(1.5, lambda: webbrowser.open(f"http://localhost:{PORT}")).start()
     uvicorn.run(app, host="0.0.0.0", port=PORT, log_level="info")
