@@ -245,6 +245,42 @@ async def api_audio_devices():
         return {"devices": [], "error": str(exc)}
 
 
+@app.get("/api/find-freeshow")
+async def api_find_freeshow():
+    """Scan local Wi-Fi subnet for FreeShow's REST port (5506) so no IP typing is needed."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    local_ip = get_local_ip()
+    prefix = ".".join(local_ip.split(".")[:3])
+    candidates = ["127.0.0.1"] + [f"{prefix}.{i}" for i in range(1, 255)]
+
+    def probe(ip: str) -> Optional[str]:
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        s.settimeout(0.25)
+        try:
+            if s.connect_ex((ip, 5506)) == 0:
+                return f"http://{ip}:5506"
+        except Exception:
+            pass
+        finally:
+            s.close()
+        return None
+
+    found_url = None
+    with ThreadPoolExecutor(max_workers=64) as pool:
+        for res in pool.map(probe, candidates):
+            if res:
+                found_url = res
+                break
+
+    if found_url:
+        state.freeshow_url = found_url
+        state.freeshow_sync = True
+        await broadcast_state()
+        return {"found": True, "url": found_url}
+    return {"found": False, "url": None}
+
+
 @app.get("/api/search")
 async def api_search(q: str = ""):
     parsed = bible_db.parse_reference(q)
