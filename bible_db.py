@@ -5,13 +5,17 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import sqlite3
+import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 import requests
 
-DATA_DIR = Path(__file__).parent / "data"
+APP_ROOT = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).parent
+BUNDLED_DB = Path(getattr(sys, "_MEIPASS", Path(__file__).parent)) / "data" / "bibles.db"
+DATA_DIR = APP_ROOT / "data"
 DB_PATH = DATA_DIR / "bibles.db"
 
 # Public-domain Bible JSON sources (thiagobodruk/bible format: list of {name, chapters: [[v1, v2...]]})
@@ -88,6 +92,8 @@ SAMPLE_VERSES = [
 
 def _connect() -> sqlite3.Connection:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
+    if not DB_PATH.exists() and BUNDLED_DB.exists() and BUNDLED_DB != DB_PATH:
+        shutil.copy2(BUNDLED_DB, DB_PATH)
     conn = sqlite3.connect(DB_PATH, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     return conn
