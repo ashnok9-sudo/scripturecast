@@ -160,8 +160,9 @@
     </div>
     <div class="field" style="display:flex;gap:8px;align-items:center;">
       <label style="margin:0;display:flex;align-items:center;gap:5px;cursor:pointer;">
-        <input type="checkbox" id="freeshowSync" onchange="toggleFreeShow()" /> Sync FreeShow (:5506)
+        <input type="checkbox" id="freeshowSync" onchange="toggleFreeShow()" /> Sync FreeShow
       </label>
+      <button class="btn" id="findFreeshowBtn" onclick="autoFindFreeShow()">Auto-Find</button>
     </div>
   </div>
 
@@ -259,6 +260,25 @@
 
     function toggleFreeShow() {
       sendAction("set_freeshow_sync", { enabled: document.getElementById("freeshowSync").checked });
+    }
+
+    async function autoFindFreeShow() {
+      const btn = document.getElementById("findFreeshowBtn");
+      btn.textContent = "Scanning...";
+      btn.disabled = true;
+      try {
+        const res = await fetch("/api/find-freeshow");
+        const data = await res.json();
+        if (data.found) {
+          btn.textContent = "Connected!";
+        } else {
+          btn.textContent = "Not Found";
+          alert("Could not find FreeShow on Wi-Fi. Make sure FreeShow API (port 5506) is turned ON in Settings -> Connection on PC 1.");
+        }
+      } finally {
+        btn.disabled = false;
+        setTimeout(() => { btn.textContent = "Auto-Find"; }, 2500);
+      }
     }
 
     function sendAnnouncement() {
