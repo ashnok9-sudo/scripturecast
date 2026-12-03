@@ -322,3 +322,69 @@ def search_text(query: str, translation: str = "KJV", limit: int = 10) -> List[D
         return []
     finally:
         conn.close()
+
+
+_STOP_WORDS = {
+    "the", "and", "that", "for", "with", "this", "from", "they", "have", "will",
+    "what", "when", "where", "which", "who", "whom", "whose", "into", "unto",
+    "upon", "said", "says", "say", "shall", "should", "would", "could", "there",
+    "their", "them", "then", "than", "these", "those", "your", "ours", "about",
+    "because", "been", "being", "were", "are", "was", "not", "but", "you", "all",
+    "can", "let", "him", "her", "his", "she", "our", "out", "now", "just", "like",
+    "know", "bible", "scripture", "verse", "says", "word", "amen", "hallelujah",
+}
+
+
+def find_best_quote_match(
+    spoken_text: str, translation: str = "KJV"
+) -> Optional[Tuple[str, int, int, int]]:
+    """Find a high-confidence Bible verse match for a spoken quote or paraphrase."""
+    words = [
+        w for w in re.findall(r"[a-z]{3,}", spoken_text.lower())
+        if w not in _STOP_WORDS
+    ]
+    unique_words = list(dict.fromkeys(words))
+    if len(unique_words) < 4:
+        return None
+
+    fts_query = " OR ".join(f'"{w}"' for w in unique_words[:12])
+    conn = _connect()
+    try:
+        rows = conn.execute(
+            """
+            SELECT v.book, v.chapter, v.verse, v.text
+            FROM verses_fts f
+            JOIN verses v ON v.id = f.rowid
+            WHERE verses_fts MATCH ? AND v.translation = ?
+            ORDER BY rank
+            LIMIT 15
+            """,
+            (fts_query, translation),
+        ).fetchall()
+    except sqlite3.OperationalError:
+        return None
+    finally:
+        conn.close()
+
+    spoken_set = set(unique_words)
+    best_match = None
+    best_score = 0.0
+
+    for r in rows:
+        verse_words = {
+            w for w in re.findall(r"[a-z]{3,}", r["text"].lower())
+            if w not in _STOP_WORDS
+        }
+        if not verse_words:
+            continue
+        overlap = len(spoken_set & verse_words)
+        if overlap < 4:
+            continue
+        spoken_cov = overlap / len(spoken_set)
+        verse_cov = overlap / len(verse_words)
+        score = max(spoken_cov, (spoken_cov + verse_cov) / 2.0)
+        if score >= 0.55 and score > best_score:
+            best_score = score
+            best_match = (r["book"], int(r["chapter"]), int(r["verse"]), int(r["verse"]))
+
+    return best_match
