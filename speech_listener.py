@@ -11,7 +11,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 import numpy as np
 import sounddevice as sd
 
-from bible_db import CANONICAL_BOOKS, normalize_book_name
+from bible_db import CANONICAL_BOOKS, find_best_quote_match, normalize_book_name
 
 WORD_NUMS = {
     "one": "1", "two": "2", "three": "3", "four": "4", "five": "5", "six": "6",
@@ -94,14 +94,25 @@ class SpeechVerseListener:
         self._stop_event = threading.Event()
         self._thread: Optional[threading.Thread] = None
         self._model = None
+        self._loaded_model_size: Optional[str] = None
         self._model_size = "tiny.en"
+        self.quote_detection = True
+        self.translation = "KJV"
         self.running = False
 
-    def start(self, device_id: Optional[int] = None, model_size: str = "tiny.en") -> None:
+    def start(
+        self,
+        device_id: Optional[int] = None,
+        model_size: str = "tiny.en",
+        quote_detection: bool = True,
+        translation: str = "KJV",
+    ) -> None:
         if self.running:
             return
         self._stop_event.clear()
         self._model_size = model_size
+        self.quote_detection = quote_detection
+        self.translation = translation
         self._thread = threading.Thread(
             target=self._run_loop, args=(device_id,), daemon=True
         )
@@ -116,12 +127,13 @@ class SpeechVerseListener:
         try:
             self.running = True
             self.on_status(True, f"Loading Whisper ({self._model_size})...")
-            if self._model is None:
+            if self._model is None or self._loaded_model_size != self._model_size:
                 from faster_whisper import WhisperModel
 
                 self._model = WhisperModel(
                     self._model_size, device="cpu", compute_type="int8"
                 )
+                self._loaded_model_size = self._model_size
 
             sample_rate = 16000
             chunk_seconds = 3.5
@@ -172,6 +184,8 @@ class SpeechVerseListener:
 
                     self.on_transcript(text)
                     parsed = extract_spoken_reference(text)
+                    if not parsed and self.quote_detection:
+                        parsed = find_best_quote_match(text, self.translation)
                     now = time.time()
                     if parsed and (
                         parsed != last_ref or (now - last_time) > cooldown_seconds
