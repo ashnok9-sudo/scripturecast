@@ -91,11 +91,48 @@ class AppState:
         self.ai_status: str = "AI listener stopped"
         self.last_transcript: str = ""
         self.audio_device_id: Optional[int] = None
+        self.model_size: str = "tiny.en"
+        self.quote_detection: bool = True
         self.freeshow_sync: bool = False
         self.freeshow_url: str = "http://localhost:5506"
 
         self.clients: Set[WebSocket] = set()
         self.loop: Optional[asyncio.AbstractEventLoop] = None
+        self.load_settings()
+
+    @property
+    def _settings_path(self) -> Path:
+        return bible_db.DATA_DIR / "settings.json"
+
+    def load_settings(self) -> None:
+        try:
+            if self._settings_path.exists():
+                data = json.loads(self._settings_path.read_text(encoding="utf-8"))
+                self.primary_translation = data.get("primary_translation", self.primary_translation)
+                self.secondary_translation = data.get("secondary_translation", self.secondary_translation)
+                self.audio_device_id = data.get("audio_device_id", self.audio_device_id)
+                self.model_size = data.get("model_size", self.model_size)
+                self.quote_detection = bool(data.get("quote_detection", self.quote_detection))
+                self.freeshow_sync = bool(data.get("freeshow_sync", self.freeshow_sync))
+                self.freeshow_url = data.get("freeshow_url", self.freeshow_url)
+        except Exception:
+            pass
+
+    def save_settings(self) -> None:
+        try:
+            bible_db.DATA_DIR.mkdir(parents=True, exist_ok=True)
+            payload = {
+                "primary_translation": self.primary_translation,
+                "secondary_translation": self.secondary_translation,
+                "audio_device_id": self.audio_device_id,
+                "model_size": self.model_size,
+                "quote_detection": self.quote_detection,
+                "freeshow_sync": self.freeshow_sync,
+                "freeshow_url": self.freeshow_url,
+            }
+            self._settings_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        except Exception:
+            pass
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -116,6 +153,8 @@ class AppState:
             "ai_status": self.ai_status,
             "last_transcript": self.last_transcript,
             "audio_device_id": self.audio_device_id,
+            "model_size": self.model_size,
+            "quote_detection": self.quote_detection,
             "freeshow_sync": self.freeshow_sync,
             "freeshow_url": self.freeshow_url,
             "urls": {
@@ -280,6 +319,7 @@ async def api_find_freeshow():
     if found_url:
         state.freeshow_url = found_url
         state.freeshow_sync = True
+        state.save_settings()
         await broadcast_state()
         return {"found": True, "url": found_url}
     return {"found": False, "url": None}
@@ -336,6 +376,7 @@ async def api_action(body: Dict[str, Any]):
     elif action == "set_translations":
         state.primary_translation = body.get("primary", state.primary_translation)
         state.secondary_translation = body.get("secondary", state.secondary_translation)
+        listener.translation = state.primary_translation
         state.chapter_verses = bible_db.get_chapter(
             state.preview_book, state.preview_chapter, state.primary_translation
         )
@@ -346,6 +387,7 @@ async def api_action(body: Dict[str, Any]):
                 state.live_verse["verse_start"],
                 state.live_verse["verse_end"],
             )
+        state.save_settings()
 
     elif action == "set_announcement":
         state.public_announcement = str(body.get("text", "")).strip()
@@ -361,13 +403,33 @@ async def api_action(body: Dict[str, Any]):
         else:
             dev_id = body.get("device_id")
             state.audio_device_id = int(dev_id) if dev_id not in (None, "") else None
-            model_size = body.get("model_size", "tiny.en")
-            listener.start(device_id=state.audio_device_id, model_size=model_size)
+            state.model_size = body.get("model_size", state.model_size)
+            state.save_settings()
+            listener.start(
+                device_id=state.audio_device_id,
+                model_size=state.model_size,
+                quote_detection=state.quote_detection,
+                translation=state.primary_translation,
+            )
+
+    elif action == "set_quote_detection":
+        state.quote_detection = bool(body.get("enabled", True))
+        listener.quote_detection = state.quote_detection
+        state.save_settings()
+
+    elif action == "set_ai_prefs":
+        if "device_id" in body:
+            dev_id = body.get("device_id")
+            state.audio_device_id = int(dev_id) if dev_id not in (None, "") else None
+        if "model_size" in body:
+            state.model_size = str(body["model_size"])
+        state.save_settings()
 
     elif action == "set_freeshow_sync":
         state.freeshow_sync = bool(body.get("enabled", False))
         if body.get("url"):
             state.freeshow_url = str(body["url"]).strip()
+        state.save_settings()
 
     await broadcast_state()
     return JSONResponse({"ok": True, "state": state.to_dict()})
