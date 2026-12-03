@@ -226,7 +226,14 @@ def _send_freeshow_payload(payload: Dict[str, Any], label: str) -> None:
 
 
 def _maybe_sync_freeshow(reference: str) -> None:
-    _send_freeshow_payload({"action": "start_scripture", "reference": reference}, reference)
+    _send_freeshow_payload(
+        {
+            "action": "start_scripture",
+            "data": {"reference": reference},
+            "reference": reference,
+        },
+        reference,
+    )
 
 
 def show_verse(book: str, chapter: int, v1: int, v2: int) -> bool:
@@ -273,8 +280,13 @@ def _on_ai_status(running: bool, msg: str) -> None:
     _schedule_broadcast()
 
 
+def _on_audio_error(msg: str) -> None:
+    state.ai_status = msg
+    _schedule_broadcast()
+
+
 listener = SpeechVerseListener(_on_ai_reference, _on_ai_transcript, _on_ai_status, _on_audio_level)
-level_monitor = AudioLevelMonitor(_on_audio_level)
+level_monitor = AudioLevelMonitor(_on_audio_level, _on_audio_error)
 
 
 @asynccontextmanager
