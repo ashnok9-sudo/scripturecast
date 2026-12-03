@@ -19,7 +19,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 import bible_db
-from speech_listener import SpeechVerseListener, list_audio_devices
+from speech_listener import AudioLevelMonitor, SpeechVerseListener, list_audio_devices
 
 BUNDLE_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).parent))
 STATIC_DIR = BUNDLE_DIR / "static"
@@ -95,6 +95,7 @@ class AppState:
         self.quote_detection: bool = True
         self.freeshow_sync: bool = False
         self.freeshow_url: str = "http://localhost:5506"
+        self.freeshow_status: str = ""
 
         self.clients: Set[WebSocket] = set()
         self.loop: Optional[asyncio.AbstractEventLoop] = None
@@ -157,6 +158,7 @@ class AppState:
             "quote_detection": self.quote_detection,
             "freeshow_sync": self.freeshow_sync,
             "freeshow_url": self.freeshow_url,
+            "freeshow_status": self.freeshow_status,
             "urls": {
                 "mdns": f"http://{MDNS_NAME}:{PORT}",
                 "ip": f"http://{get_local_ip()}:{PORT}",
@@ -185,17 +187,46 @@ def _schedule_broadcast() -> None:
         asyncio.run_coroutine_threadsafe(broadcast_state(), state.loop)
 
 
-def _maybe_sync_freeshow(reference: str) -> None:
+async def broadcast_level(level: int) -> None:
+    payload = json.dumps({"type": "audio_level", "level": level})
+    for ws in list(state.clients):
+        try:
+            await ws.send_text(payload)
+        except Exception:
+            state.clients.discard(ws)
+
+
+def _on_audio_level(level: int) -> None:
+    if state.loop and state.loop.is_running():
+        asyncio.run_coroutine_threadsafe(broadcast_level(level), state.loop)
+
+
+def _send_freeshow_payload(payload: Dict[str, Any], label: str) -> None:
     if not state.freeshow_sync or not state.freeshow_url:
         return
-    try:
-        requests.post(
-            state.freeshow_url,
-            json={"action": "start_scripture", "reference": reference},
-            timeout=1.5,
-        )
-    except Exception:
-        pass
+    url = state.freeshow_url
+
+    def _worker() -> None:
+        try:
+            r = requests.post(
+                url,
+                json=payload,
+                headers={"Connection": "close"},
+                timeout=3.0,
+            )
+            if r.ok:
+                state.freeshow_status = f"Sent {label}"
+            else:
+                state.freeshow_status = f"FreeShow HTTP {r.status_code}"
+        except Exception as exc:
+            state.freeshow_status = f"FreeShow Error: {exc}"
+        _schedule_broadcast()
+
+    threading.Thread(target=_worker, daemon=True).start()
+
+
+def _maybe_sync_freeshow(reference: str) -> None:
+    _send_freeshow_payload({"action": "start_scripture", "reference": reference}, reference)
 
 
 def show_verse(book: str, chapter: int, v1: int, v2: int) -> bool:
@@ -237,10 +268,13 @@ def _on_ai_transcript(text: str) -> None:
 def _on_ai_status(running: bool, msg: str) -> None:
     state.ai_running = running
     state.ai_status = msg
+    if not running:
+        level_monitor.start(state.audio_device_id)
     _schedule_broadcast()
 
 
-listener = SpeechVerseListener(_on_ai_reference, _on_ai_transcript, _on_ai_status)
+listener = SpeechVerseListener(_on_ai_reference, _on_ai_transcript, _on_ai_status, _on_audio_level)
+level_monitor = AudioLevelMonitor(_on_audio_level)
 
 
 @asynccontextmanager
@@ -251,8 +285,10 @@ async def lifespan(_app: FastAPI):
         state.preview_book, state.preview_chapter, state.primary_translation
     )
     mdns.start()
+    level_monitor.start(state.audio_device_id)
     yield
     listener.stop()
+    level_monitor.stop()
     mdns.stop()
 
 
@@ -372,6 +408,8 @@ async def api_action(body: Dict[str, Any]):
 
     elif action == "blackout":
         state.blackout = bool(body.get("value", not state.blackout))
+        if state.blackout:
+            _send_freeshow_payload({"action": "clear_slide"}, "Clear")
 
     elif action == "set_translations":
         state.primary_translation = body.get("primary", state.primary_translation)
@@ -401,6 +439,7 @@ async def api_action(body: Dict[str, Any]):
         if listener.running:
             listener.stop()
         else:
+            level_monitor.stop()
             dev_id = body.get("device_id")
             state.audio_device_id = int(dev_id) if dev_id not in (None, "") else None
             state.model_size = body.get("model_size", state.model_size)
@@ -421,6 +460,8 @@ async def api_action(body: Dict[str, Any]):
         if "device_id" in body:
             dev_id = body.get("device_id")
             state.audio_device_id = int(dev_id) if dev_id not in (None, "") else None
+            if not listener.running:
+                level_monitor.start(state.audio_device_id)
         if "model_size" in body:
             state.model_size = str(body["model_size"])
         state.save_settings()
